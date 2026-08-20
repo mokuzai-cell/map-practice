@@ -5,7 +5,7 @@
 <title>map</title>
 <style>
 :root {
-  --BS-height:200px;
+  --map-height:200px;
 }
 #map {
   position: absolute;
@@ -47,11 +47,12 @@
     left: 0;
     width: 96%;
     margin: 0 1%;
-    height: var(--BS-height);
+    height: calc(100% - var(--map-height) - 60px);
     border-top-left-radius: 16px;
     border-top-right-radius: 16px;
     border: 1px solid black;
     border-bottom: none;
+    background:white;
 
     padding:8px;
 
@@ -126,7 +127,7 @@ function render(emp = null) {
   const flatX = (canvasW - flatW) / 2;
   const flatY = flatH+60 // 左下基準
   
-  document.querySelector(":root").style.setProperty("--BS-height",(flatY-60)+"px");
+  document.querySelector(":root").style.setProperty("--map-height",flatY+"px");
 
   for (let i = 0; i < mapdata.length; i++) {
     const obj = mapdata[i];
