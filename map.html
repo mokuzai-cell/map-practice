@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>map</title>
+<style>
+:root {
+  --BS-height:200px;
+}
+#map {
+  position: absolute;
+  width:100dvw;
+  height:100dvh;
+  top:0;
+  left:0;
+  overflow:hidden;
+}
+#control{
+  position:absolute;
+  width:100%;
+  height:100%;
+  display:none;
+  z-index:1000;
+}
+#canvas{
+  position:absolute;
+  top:0;
+  left:0;
+  z-index:1;
+}
+.top{
+  position:absolute;
+  top:0;
+  left:0;
+  width:stretch;
+  max-height:60px;
+  padding:8px 16px;
+  display:flex;
+  justify-content:space-between;
+  h3{
+    margin:0;
+  }
+}
+#bottomsheet{
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 96%;
+    margin: 0 1%;
+    height: var(--BS-height);
+    border-top-left-radius: 16px;
+    border-top-right-radius: 16px;
+    border: 1px solid black;
+    border-bottom: none;
+
+    padding:8px;
+
+  h4{
+    text-align:center;
+    margin:8px;
+  }
+}
+</style>
+<script>
+// x, y は変形前空間における「各四角形の左下位置」
+const mapdata = [
+  {x: 250, y: 350, w: 200, h: 100,title:"3階"},
+  {x: 250, y: 320, w: 200, h: 100,title:"2階"},
+  {x: 250, y: 290, w: 200, h: 100,title:"1階"},
+];
+
+let canvasW = 700;
+let canvasH = 700;
+
+// 目標値の設定
+let targetSkewXDeg = 54;
+let targetSkewYDeg = -9;
+
+// アニメーション制御用変数
+let isSkewed = true;        // 現在立体状態か (true: 立体, false: 平面拡大)
+let hitting = -1;           // マウスホバー中のインデックス
+let selectedIndex = 0;      // 平面表示対象のインデックス
+let isAnimating = false;
+let animProgress = 1.0;     // 1.0 = 立体, 0.0 = 平面
+let animStartTime = null;
+const ANIM_DURATION = 600;  // アニメーション時間 (ms)
+
+let context;
+let canvas;
+
+function degToRad(deg) {
+  return deg * Math.PI / 180;
+}
+
+// イージング関数 (イーズアウト)
+function easeOutCubic(x) {
+  return 1 - Math.pow(1 - x, 3);
+}
+
+function getSkewMatrix(degX, degY, factor) {
+  const radX = degToRad(degX * factor);
+  const radY = degToRad(degY * factor);
+
+  const a = Math.cos(radY);
+  const b = Math.sin(radY);
+  const c = Math.sin(radX);
+  const d = Math.cos(radX);
+
+  return [a, b, c, d];
+}
+
+function render(emp = null) {
+  if (!context) return;
+
+  context.reset();
+  context.clearRect(0, 0, canvasW, canvasH);
+
+  // アニメーション進行度 (0.0: 平面 ～ 1.0: 立体)
+  const p = isAnimating ? easeOutCubic(animProgress) : (isSkewed ? 1.0 : 0.0);
+  const [a, b, c, d] = getSkewMatrix(targetSkewXDeg, targetSkewYDeg, p);
+
+  // 平面表示時の目標配置（画面中央に拡大表示）
+  const targetObj = mapdata[selectedIndex];
+  const flatW = canvasW * (canvasW>720?0.7:0.9);
+  const flatH = targetObj.h * (flatW / targetObj.w);
+  const flatX = (canvasW - flatW) / 2;
+  const flatY = flatH+60 // 左下基準
+  
+  document.querySelector(":root").style.setProperty("--BS-height",(flatY-60)+"px");
+
+  for (let i = 0; i < mapdata.length; i++) {
+    const obj = mapdata[i];
+
+    // 非選択レイヤーは平面化に伴いフェードアウト
+    if (i !== selectedIndex && p < 1.0) {
+      context.globalAlpha = p;
+    } else {
+      context.globalAlpha = 1.0;
+    }
+
+    if (context.globalAlpha <= 0) continue;
+
+    context.save();
+
+    // 選択レイヤーは立体位置から平面位置へ、それ以外は元の位置で傾きだけ変化
+    let curX, curY, curW, curH;
+    if (i === selectedIndex) {
+      curX = flatX + (obj.x - flatX) * p;
+      curY = flatY + (obj.y - flatY) * p;
+      curW = flatW + (obj.w - flatW) * p;
+      curH = flatH + (obj.h - flatH) * p;
+    } else {
+      curX = obj.x;
+      curY = obj.y;
+      curW = obj.w;
+      curH = obj.h;
+    }
+
+    // 左下を原点に変形
+    context.translate(curX, curY);
+    context.transform(a, b, c, d, 0, 0);
+
+    const drawX = 0;
+    const drawY = -curH;
+
+    if (emp === i && isSkewed) {
+      context.fillStyle = "#ff0000a1";
+      context.strokeStyle = "#ff0000";
+    } else {
+      context.fillStyle = "#87ceeba1";
+      context.strokeStyle = "#4682b4";
+    }
+    context.lineWidth = 2;
+
+    context.fillRect(drawX, drawY, curW, curH);
+    context.strokeRect(drawX, drawY, curW, curH);
+
+    // 基準点（赤丸）
+    context.fillStyle = "red";
+    context.beginPath();
+    context.arc(0, 0, 3, 0, Math.PI * 2);
+    context.fill();
+
+    context.restore();
+  }
+
+  context.globalAlpha = 1.0;
+}
+
+function startAnimation(toSkewed) {
+  isAnimating = true;
+  animStartTime = null;
+
+  function loop(timestamp) {
+    if (!animStartTime) animStartTime = timestamp;
+    const elapsed = timestamp - animStartTime;
+    let t = Math.min(elapsed / ANIM_DURATION, 1.0);
+
+    // toSkewed: trueなら 0->1(立体化)、falseなら 1->0(平面化)
+    animProgress = toSkewed ? t : (1.0 - t);
+    render(isSkewed ? hitting : null);
+
+    if (t < 1.0) {
+      requestAnimationFrame(loop);
+    } else {
+      isAnimating = false;
+      isSkewed = toSkewed;
+      animProgress = toSkewed ? 1.0 : 0.0;
+      render(isSkewed ? hitting : null);
+      if(toSkewed){
+	hideSelection();
+      }else{
+	showSelection();
+      }
+    }
+  }
+
+  requestAnimationFrame(loop);
+}
+
+function toggleSkew() {
+  if (isAnimating) return;
+  startAnimation(!isSkewed);
+}
+function showSelection(){
+  let elm = mapdata[selectedIndex];
+  document.getElementById("title").innerText = elm.title;
+  document.getElementById("control").style.display = "inline";
+}
+function hideSelection(){
+  document.getElementById("control").style.display = "none";
+}
+function closeBtnHandler(){
+  startAnimation(true);
+}
+function mouseHandler(event) {
+  if (isAnimating || !isSkewed) return;
+  const canvasRect = canvas.getBoundingClientRect();
+  const mouseX = event.clientX - canvasRect.left;
+  const mouseY = event.clientY - canvasRect.top;
+
+  hitting = -1;
+
+  const [a, b, c, d] = getSkewMatrix(targetSkewXDeg, targetSkewYDeg, 1.0);
+  const det = a * d - b * c;
+
+  if (det !== 0) {
+    for (let i = mapdata.length - 1; i >= 0; i--) {
+      let obj = mapdata[i];
+      const dx = mouseX - obj.x;
+      const dy = mouseY - obj.y;
+
+      const localX = (d * dx - c * dy) / det;
+      const localY = (-b * dx + a * dy) / det;
+
+      if (localX >= 0 && localX <= obj.w && localY >= -obj.h && localY <= 0) {
+        hitting = i;
+        break;
+      }
+    }
+  }
+
+  render(hitting !== -1 ? hitting : null);
+}
+
+function clickHandler(event) {
+  if (isAnimating) return;
+
+  if (isSkewed) {
+    // 立体状態で四角形をクリックした場合 -> 対象レイヤーを平面拡大
+    if (hitting !== -1) {
+      selectedIndex = hitting;
+      startAnimation(false);
+    }
+  } else {
+    // 平面状態でキャンバスをクリックした場合 -> 再び立体状態に戻す
+    //startAnimation(true);
+  }
+}
+
+window.onload = () => {
+  canvas = document.getElementById("canvas");
+  context = canvas.getContext("2d");
+  canvasW=window.innerWidth-20;
+  canvasH=window.innerHeight-20;
+  canvas.width=window.innerWidth-20;
+  canvas.height=window.innerHeight-20;
+
+  canvas.addEventListener("mousemove", mouseHandler);
+  canvas.addEventListener("click", clickHandler);
+
+  document.getElementById("closeBtn").addEventListener("click",closeBtnHandler);
+
+  render();
+};
+</script>
+</head>
+<body>
+<div id="map">
+  <canvas id="canvas" width="700" height="700"></canvas>
+  <div id="control">
+    <div class="top">
+      <h3 id="title"></h3>
+      <button id="closeBtn">全体マップへ</button>
+    </div>
+    <div id="bottomsheet">
+      <h4>詳細</h4>
+      <p>ここに各ブース情報とか載せたい</p>
+    </div>
+  </div>
+</div>
+</body>
+</html>
